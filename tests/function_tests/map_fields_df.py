@@ -275,6 +275,129 @@ def test_pick_deduplicates_on_id():
     print("test_pick_deduplicates_on_id output is correct")
 
 
+def test_pick_all_null_float_key_with_string_ids():
+    """All-null float64 left key merges with string ids and yields None."""
+    print("=====")
+    print("test_pick_all_null_float_key_with_string_ids")
+
+    df = pd.DataFrame({
+        "CustomerTypeRef.value": pd.Series([None, None], dtype="float64"),
+        "amount": [10, 20],
+    })
+    other_data = {
+        "customer_types": pd.DataFrame([
+            {"id": "1", "name": "Retail"},
+            {"id": "2", "name": "Wholesale"},
+        ])
+    }
+    mapping = {
+        "customer_type": {
+            "pick": {
+                "objects": "customer_types",
+                "id_field": "id",
+                "filter_ids": "rec.CustomerTypeRef.value",
+                "target_fields": "name",
+            }
+        }
+    }
+
+    source = df.copy()
+    result = gs.map_fields_df(source, mapping, other_data)
+
+    assert result["customer_type"].tolist() == [None, None]
+    assert all(value is None for value in result["customer_type"].tolist())
+    assert source["CustomerTypeRef.value"].dtype == "float64"
+    assert result["CustomerTypeRef.value"].dtype == "float64"
+    assert pd.isna(source["CustomerTypeRef.value"]).all()
+    assert pd.isna(result["CustomerTypeRef.value"]).all()
+    assert list(source.columns) == ["CustomerTypeRef.value", "amount"]
+    assert "id" not in result.columns
+    assert "_pick_join_id" not in result.columns
+    assert "_pick_join_id" not in other_data["customer_types"].columns
+    print("test_pick_all_null_float_key_with_string_ids output is correct")
+
+
+def test_pick_mixed_float_key_matches_string_ids():
+    """Float64 keys with nulls match string ids; nulls map to None."""
+    print("=====")
+    print("test_pick_mixed_float_key_matches_string_ids")
+
+    df = pd.DataFrame({
+        "CustomerTypeRef.value": pd.Series([1, None, 2], dtype="float64"),
+    })
+    other_data = {
+        "customer_types": pd.DataFrame([
+            {"id": "1", "name": "Retail"},
+            {"id": "2", "name": "Wholesale"},
+        ])
+    }
+    mapping = {
+        "customer_type": {
+            "pick": {
+                "objects": "customer_types",
+                "id_field": "id",
+                "filter_ids": "rec.CustomerTypeRef.value",
+                "target_fields": "name",
+            }
+        }
+    }
+
+    source = df.copy()
+    result = gs.map_fields_df(source, mapping, other_data)
+
+    assert result["customer_type"].tolist() == ["Retail", None, "Wholesale"]
+    assert result["customer_type"].iloc[1] is None
+    assert source["CustomerTypeRef.value"].dtype == "float64"
+    assert result["CustomerTypeRef.value"].dtype == "float64"
+    assert source["CustomerTypeRef.value"].iloc[0] == 1.0
+    assert pd.isna(source["CustomerTypeRef.value"].iloc[1])
+    assert source["CustomerTypeRef.value"].iloc[2] == 2.0
+    assert list(source.columns) == ["CustomerTypeRef.value"]
+    assert "id" not in result.columns
+    assert "_pick_join_id" not in result.columns
+    print("test_pick_mixed_float_key_matches_string_ids output is correct")
+
+
+def test_pick_partition_key_float_id_matches_string_id():
+    """Partitioned pick merges a float64 left id with a string id_field."""
+    print("=====")
+    print("test_pick_partition_key_float_id_matches_string_id")
+
+    df = pd.DataFrame({
+        "vendor_id": pd.Series([1, None], dtype="float64"),
+        "dept": ["HR", "HR"],
+    })
+    other_data = {
+        "vendors": pd.DataFrame([
+            {"id": "1", "name": "Alice-HR", "dept": "HR"},
+            {"id": "1", "name": "Alice-IT", "dept": "IT"},
+        ])
+    }
+    mapping = {
+        "vendor_name": {
+            "pick": {
+                "objects": "vendors",
+                "id_field": "id",
+                "filter_ids": "rec.vendor_id",
+                "target_fields": "name",
+                "partition_key": "dept",
+            }
+        }
+    }
+
+    source = df.copy()
+    result = gs.map_fields_df(source, mapping, other_data)
+
+    assert result["vendor_name"].tolist() == ["Alice-HR", None]
+    assert result["vendor_name"].iloc[1] is None
+    assert source["vendor_id"].dtype == "float64"
+    assert list(source.columns) == ["vendor_id", "dept"]
+    assert "dept_y" not in result.columns
+    assert "_pick_join_id" not in result.columns
+    assert "_pick_join_partition" not in result.columns
+    print("test_pick_partition_key_float_id_matches_string_id output is correct")
+
+
 # -------------------------------------------------------------------
 # Pick with is_list=True (apply-based lookup)
 # -------------------------------------------------------------------

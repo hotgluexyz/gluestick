@@ -1315,6 +1315,72 @@ def map_fields(row, mapping, other_data={}) -> dict:
                 output[key] = row.get(value)
     return output
 
+def _stringify_pick_join_values(series):
+    """One value per row for merging: ``None`` if missing, else ``str`` (``1.0`` → ``"1"``)."""
+    out = []
+    for value in series.tolist():
+        if pd.isna(value):
+            out.append(None)
+        elif isinstance(value, float) and value.is_integer():
+            out.append(str(int(value)))
+        else:
+            out.append(str(value))
+    return out
+
+def _merge_pick_lookup(
+    df,
+    lookup_df,
+    row_id_column,
+    lookup_id_column,
+    value_column,
+    output_column,
+    partition_column=None,
+):
+    """Fill ``output_column`` by matching ``row_id_column`` to ``lookup_id_column``.
+
+    Example: df has ``CustomerTypeRef.value``, lookup has ``id`` and ``name`` —
+    rows match on those ids and get ``name`` in ``output_column``.
+
+    Pandas raises if join dtypes differ (float64 vs string). We add a temporary
+    ``_pick_join_id`` column to both tables with comparable values, merge on it
+    (and on ``_pick_join_partition`` when ``partition_column`` is set), then drop
+    those columns. The original ``row_id_column`` is not modified.
+    """
+    pick_join_id = "_pick_join_id"
+    pick_join_partition = "_pick_join_partition"
+
+    dedupe_keys = [lookup_id_column]
+    lookup_columns = [lookup_id_column, value_column]
+    if partition_column is not None:
+        dedupe_keys.append(partition_column)
+        lookup_columns.append(partition_column)
+
+    lookup = lookup_df[lookup_columns].drop_duplicates(subset=dedupe_keys, keep="last")
+    lookup = lookup.rename(columns={value_column: output_column})
+
+    lookup[pick_join_id] = _stringify_pick_join_values(lookup[lookup_id_column])
+    df = df.copy()
+    df[pick_join_id] = _stringify_pick_join_values(df[row_id_column])
+
+    merge_columns = [pick_join_id]
+    # Only the picked value (+ join temps). Omit lookup_id_column so lookup e.g. "id"
+    # is not stacked on top of an existing df "id" when both tables have that name.
+    lookup_merge_columns = [output_column, pick_join_id]
+
+    if partition_column is not None:
+        lookup[pick_join_partition] = _stringify_pick_join_values(lookup[partition_column])
+        df[pick_join_partition] = _stringify_pick_join_values(df[partition_column])
+        merge_columns.append(pick_join_partition)
+        lookup_merge_columns.append(pick_join_partition)
+
+    df = df.merge(
+        lookup[lookup_merge_columns],
+        on=merge_columns,
+        how="left",
+        suffixes=("", "_y"),
+    )
+    return df.drop(columns=merge_columns)
+
 def map_fields_df(df, mapping, other_data) -> pd.DataFrame:
     """Maps the DataFrame values according to the mapping dict, optimized for large datasets.
 
@@ -1376,32 +1442,15 @@ def map_fields_df(df, mapping, other_data) -> pd.DataFrame:
                         )
                     continue
 
-                if partition_key is not None:
-                    objects_df = objects_df[[id_field, pick_args["target_fields"], partition_key]].drop_duplicates(subset=[id_field, partition_key], keep='last')
-                    df = df.merge(
-                        objects_df.rename(columns={pick_args["target_fields"]: key}),
-                        left_on=[filter_ids, partition_key],
-                        right_on=[id_field, partition_key],
-                        how="left",
-                        suffixes=('', '_y')  # Keep left (original) column names unchanged
-                    )
-                else:
-                    objects_df = objects_df[[id_field, pick_args["target_fields"]]].drop_duplicates(subset=[id_field], keep='last')
-
-                    df = df.merge(
-                        objects_df.rename(columns={pick_args["target_fields"]: key}),
-                        left_on=filter_ids,
-                        right_on=id_field,
-                        how="left",
-                        suffixes=('', '_y')  # Keep left (original) column names unchanged
-                    )
-                    
-                    # Drop the id_field column from objects_df that was added during merge
-                    # Check for both possible column names since pandas behavior can vary
-                    if f'{id_field}_y' not in df.columns and id_field in df.columns and filter_ids != id_field:
-                        # If the id_field was added and it's different from the filter_ids column
-                        df = df.drop(id_field, axis=1)
-                    
+                df = _merge_pick_lookup(
+                    df,
+                    objects_df,
+                    row_id_column=filter_ids,
+                    lookup_id_column=id_field,
+                    value_column=target_fields,
+                    output_column=key,
+                    partition_column=partition_key,
+                )
                 df[key] = df[key].astype(object).where(pd.notna(df[key]), None)
 
                 # Drop the right-side ID column that was added during merge
