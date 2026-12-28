@@ -411,21 +411,24 @@ def deep_convert_datetimes(value) -> Any:
     return value
 
 def parse_objs(x) -> Any:
-    """Parse a stringified dict or list of dicts.
+    """Parse a stringified Python literal or JSON value.
 
     Notes
     -----
-    This function will parse a stringified dict or list of dicts
+    Try Python literal parsing first, then JSON parsing. Supported results
+    include scalars, lists, dicts, tuples, sets, bytes, and None.
+    Return the original string if it parses directly to a complex number.
+    Non-string inputs are returned unchanged.
 
     Parameters
     ----------
-    x: str
-        stringified dict or list of dicts.
+    x: Any
+        String to parse, or a non-string value to return unchanged.
 
     Returns
     -------
-    return: dict, list
-        parsed dict or list of dicts.
+    return: Any
+        Parsed value, or the original input as described above.
 
     """
     # if it's not a string, we just return the input
@@ -433,7 +436,8 @@ def parse_objs(x) -> Any:
         return x
 
     try:
-        return ast.literal_eval(x)
+        result = ast.literal_eval(x)
+        return x if isinstance(result, complex) else result
     except:
         return json.loads(x)
 
